@@ -1,0 +1,36 @@
+name: Check product manifest readiness
+on:
+  push:
+    branches: [verify-product-doctor-104]
+permissions:
+  contents: read
+jobs:
+  doctor:
+    if: github.repository == 'jayjay9191/nanolize'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 6d66654d96c030479ca95e7eb1016ebc6ba285e1
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install --no-cache-dir -e . pytest pytest-xdist
+      - name: Reproduce on unchanged doctor
+        run: |
+          git diff --check HEAD^ HEAD
+          git restore --source HEAD^ nanolize/doctor.py
+          if PYTHONPATH=tests python -m unittest test_product_manifest.ProductDoctorTests >"$RUNNER_TEMP/control" 2>&1; then
+            echo "Unexpected baseline pass"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/control"
+          grep -q "'incomplete'" "$RUNNER_TEMP/control"
+      - name: Check product and ordinary manifests, scheduler and CLI
+        if: success() || failure()
+        run: |
+          git restore --source HEAD nanolize/doctor.py
+          PYTHONPATH=tests python -m unittest -v test_product_manifest test_product_contract test_execution_backends test_check_executor_scheduler test_count_checks test_candidate_findings test_operation_contracts
