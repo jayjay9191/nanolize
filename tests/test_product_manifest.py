@@ -436,22 +436,24 @@ class ProductDoctorTests(unittest.TestCase):
             root = Path(tmp).resolve() / "film"
             product_sample.project(root)
             product = json.loads(product_sample.PRODUCT.read_text(encoding="utf-8"))
-            product["commands"][0]["outputs"] = ["src/common.h"]
-            product["commands"][1]["outputs"] = ["render.sh/film.mp4"]
-            product["commands"][0]["argv"][0] = "./missing.sh"
             manifest = product_manifest.manifest(root, product)
-            for empty in (False, True):
-                with self.subTest(empty=empty):
-                    if empty:
-                        manifest["capabilities"] = manifest["capabilities"][:1]
-                    report = task_doctor(root, manifest=manifest, runner_argv=[os.sys.executable])
+            for code, change in (
+                ("product_output_committed", {"outputs": ["src/common.h"]}),
+                ("product_output_below_file", {"outputs": ["render.sh/film.mp4"]}),
+                ("product_program_missing", {"argv": ["./missing.sh"]}),
+                ("product_units_missing", None),
+            ):
+                with self.subTest(code=code):
+                    invalid = copy.deepcopy(manifest)
+                    if change is None:
+                        invalid["capabilities"] = invalid["capabilities"][:1]  # Only the fileless root.
+                    else:
+                        invalid["product"]["commands"][0].update(change)
+                    report = task_doctor(root, manifest=invalid, runner_argv=[os.sys.executable])
                     item = next(row for row in report["items"] if row["id"] == "product_commands")
                     self.assertEqual((report["status"], item["status"]), ("blocked", "blocked"))
                     self.assertEqual(report["executed_commands"], [])
-                    expected = {"product_output_committed", "product_output_below_file", "product_program_missing"}
-                    if empty:
-                        expected.add("product_units_missing")
-                    self.assertEqual({issue["code"] for issue in item["detail"]["issues"]}, expected)
+                    self.assertEqual([issue["code"] for issue in item["detail"]["issues"]], [code])
 
     @patch.dict(os.environ, {"NANOLIZE_CHECK_EXECUTOR": "local"})
     def test_doctor_uses_the_render_contract_without_running_it(self):
