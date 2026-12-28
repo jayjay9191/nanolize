@@ -429,6 +429,31 @@ class SplitTests(unittest.TestCase):
 
 class ProductDoctorTests(unittest.TestCase):
     @patch.dict(os.environ, {"NANOLIZE_CHECK_EXECUTOR": "local"})
+    def test_doctor_reports_static_product_issues(self):
+        from nanolize.doctor import task_doctor
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve() / "film"
+            product_sample.project(root)
+            product = json.loads(product_sample.PRODUCT.read_text(encoding="utf-8"))
+            product["commands"][0]["outputs"] = ["src/common.h"]
+            product["commands"][1]["outputs"] = ["render.sh/film.mp4"]
+            product["commands"][0]["argv"][0] = "./missing.sh"
+            manifest = product_manifest.manifest(root, product)
+            for empty in (False, True):
+                with self.subTest(empty=empty):
+                    if empty:
+                        manifest["capabilities"] = manifest["capabilities"][:1]
+                    report = task_doctor(root, manifest=manifest, runner_argv=[os.sys.executable])
+                    item = next(row for row in report["items"] if row["id"] == "product_commands")
+                    self.assertEqual((report["status"], item["status"]), ("blocked", "blocked"))
+                    self.assertEqual(report["executed_commands"], [])
+                    expected = {"product_output_committed", "product_output_below_file", "product_program_missing"}
+                    if empty:
+                        expected.add("product_units_missing")
+                    self.assertEqual({issue["code"] for issue in item["detail"]["issues"]}, expected)
+
+    @patch.dict(os.environ, {"NANOLIZE_CHECK_EXECUTOR": "local"})
     def test_doctor_uses_the_render_contract_without_running_it(self):
         from nanolize import cli
         from nanolize.doctor import task_doctor
@@ -452,7 +477,8 @@ class ProductDoctorTests(unittest.TestCase):
                     self.assertEqual((status, report["status"]), (0, "ready_for_authorized_execution"))
                     self.assertEqual(report["executed_commands"], [])
                     item = next(row for row in report["items"] if row["id"] == "product_commands")
-                    self.assertEqual(item["detail"], {"commands": len(product["commands"]), "strace_found": bool(tool)})
+                    self.assertEqual(item["detail"], {"commands": len(product["commands"]), "strace_found": bool(tool),
+                                                      "issues": []})
                     self.assertEqual("all Git-tracked files" in item["action"], not tool)
             blocked = task_doctor(root, manifest=manifest, runner_argv=[os.sys.executable],
                                   requirements={"files": ["missing.dat"]})

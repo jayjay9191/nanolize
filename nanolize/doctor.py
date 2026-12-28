@@ -182,10 +182,13 @@ def task_doctor(path, manifest=None, requirements=None, execution_backend=None, 
         if product is not None:
             # Product manifests must leave checks empty. The render commands are the contract.
             from . import product_trace
+            from .execution_readiness import audit_execution_readiness
+            audit = audit_execution_readiness(root, plan)
             found = product_trace.strace_path() is not None
-            items.append({"id": "product_commands", "status": "ready",
-                          "detail": {"commands": len(product["commands"]), "strace_found": found},
-                          "action": "Review the declared renders. No render or trace was run. " +
+            items.append({"id": "product_commands", "status": audit["status"],
+                          "detail": {"commands": len(product["commands"]), "strace_found": found,
+                                     "issues": audit["issues"]},
+                          "action": "Resolve any reported issues before rendering. No render or trace was run. " +
                                     ("Finding strace does not establish that tracing works in the render environment."
                                      if found else "No strace found here. Without a trace, the product manifest "
                                      "considers all Git-tracked files.")})
