@@ -1,0 +1,31 @@
+name: Verify nanolize replay pages on Linux
+on:
+  push:
+    branches: [verify-replays-93-106]
+permissions:
+  contents: read
+jobs:
+  replay:
+    if: github.repository == 'jayjay9191/nanolize'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        commit: [77c3f404dd598ad8c038301d3e199c82c874a10a, 7a008c9b34e8f9702b9b7264528d02d8e66cd24e]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.commit }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install --no-cache-dir -e . pytest pytest-xdist
+      - run: node --test tests/*.test.cjs tests/*.test.mjs
+      - name: Replay and product page checks
+        if: success() || failure()
+        run: PYTHONPATH=tests python -m unittest -v test_run_page_demo test_run_page_cases test_trajectory test_product_page
