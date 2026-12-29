@@ -1,0 +1,43 @@
+name: Compare install lending
+on:
+  push:
+    branches: [compare-lending-117]
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.repository == 'jayjay9191/nanolize'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 2af17f32cb4f774120868907a65c2f9cf30ea712
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install --no-cache-dir -e . pytest pytest-xdist
+      - name: Compare existing install behavior
+        env:
+          PYTHONPATH: tests
+        run: |
+          for rev in HEAD^ HEAD; do
+            git restore --source "$rev" nanolize/dependencies.py nanolize/verification.py tests/test_dependencies.py
+            echo "$rev"
+            python - <<'PY'
+          from test_dependencies import Fixture,check_sandbox
+          f=Fixture()
+          f.setUp()
+          try:
+              (f.root / "node_modules/dep").mkdir(parents=True)
+              (f.root / "node_modules/dep/index.js").write_text("// built in the tree\n")
+              print(check_sandbox.lending(), f.lent())
+          finally:
+              f.doCleanups()
+          PY
+            python -m unittest -v test_dependencies.LendingTests.test_every_tree_runs_with_the_lent_install_also_one_that_has_its_own || echo "Failure on $rev"
+          done
+      - name: Run tests using copies without mounts
+        run: PYTHONPATH=tests python -m unittest -q test_dependencies.WithoutASandboxProgramTests test_trial_copies.CopyComparisonTests
