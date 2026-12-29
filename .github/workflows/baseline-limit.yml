@@ -1,0 +1,59 @@
+name: Baseline preflight checks
+on:
+  push:
+    branches: [verify-baseline-116]
+permissions:
+  contents: read
+jobs:
+  baseline:
+    if: github.repository == 'jayjay9191/nanolize'
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.13']
+    env:
+      PYTHONPATH: tests
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 6fd2aece4b3ba9aeeaeaf9237a497ef6a551f8fb
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install --no-cache-dir -e . pytest pytest-xdist
+      - name: Verify the old capture reaches the check runner
+        run: |
+          git diff --check HEAD^ HEAD
+          git restore --source HEAD^ nanolize/capability_verification.py
+          if python -m unittest test_capability_verification.CapabilityVerificationTests.test_an_oversized_snapshot_and_scope_stop_capture_before_checks >"$RUNNER_TEMP/old" 2>&1; then exit 1; fi
+          grep 'AssertionError: started checks' "$RUNNER_TEMP/old" || (tail -30 "$RUNNER_TEMP/old"; exit 1)
+      - name: Run both new tests and a 28 plus 6 MiB case
+        if: success() || failure()
+        run: |
+          git restore --source HEAD nanolize/capability_verification.py
+          python -m unittest -v test_capability_verification.CapabilityVerificationTests.test_an_oversized_snapshot_and_scope_stop_capture_before_checks test_capability_verification.CapabilityVerificationTests.test_the_baseline_floor_matches_the_writer_at_the_byte_boundary
+          python - <<'PY'
+          import time, tracemalloc
+          from nanolize.capability_verification import _check_baseline_size
+          chunk = "x"*4096
+          snap = {"files": [chunk]*7168}
+          scope = {"issues": [chunk]*1536}
+          tracemalloc.start()
+          start = time.monotonic()
+          try:
+              _check_baseline_size(snap, [], scope)
+          except ValueError as e:
+              print(e)
+              assert "No baseline checks were run" in str(e)
+          else:
+              raise AssertionError("34 MiB record accepted")
+          print("elapsed",time.monotonic()-start,"peak",tracemalloc.get_traced_memory()[1])
+          PY
+      - name: Exercise baseline capture and reuse
+        if: success() || failure()
+        run: |
+          python -m unittest -q test_capability_verification.CapabilityVerificationTests test_rebind_baseline test_verification.VerificationTests.test_a_baseline_too_large_to_be_read_again_is_not_written
