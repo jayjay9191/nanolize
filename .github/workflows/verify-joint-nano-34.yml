@@ -1,0 +1,62 @@
+name: Check the five proposed changes together
+on:
+  push:
+    branches: [verify-joint-nano-34]
+permissions:
+  contents: read
+jobs:
+  integration:
+    if: github.repository == 'jayjay9191/nanolize'
+    runs-on: ubuntu-latest
+    timeout-minutes: 23
+    env:
+      PYTHONPATH: tests
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 510633cc2390c77c07a0620fc3b40370db78f110
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Apply both orders in temporary checkouts and compare every tracked file
+        run: |
+          git config user.name 'Local integration'
+          git config user.email 'integration@example.invalid'
+          heads=(77c3f404dd598ad8c038301d3e199c82c874a10a 7a008c9b34e8f9702b9b7264528d02d8e66cd24e 30ce8d006e9a905b9459cd1864b5df288fab59c5 2af17f32cb4f774120868907a65c2f9cf30ea712 6fd2aece4b3ba9aeeaeaf9237a497ef6a551f8fb )
+          for head in "${heads[@]}"; do
+            git cat-file -e "$head^{commit}" || git fetch --no-tags https://github.com/jayjay9191/nanolize.git "$head"
+          done
+          other="$RUNNER_TEMP/reverse"
+          git worktree add --detach "$other" 510633cc2390c77c07a0620fc3b40370db78f110
+          for head in "${heads[@]}"; do git merge --no-ff --no-edit "$head"; done
+          for n in 4 3 2 1 0; do git -C "$other" merge --no-ff --no-edit "${heads[$n]}"; done
+          git diff --check 510633cc2390c77c07a0620fc3b40370db78f110 HEAD
+          git diff --stat 510633cc2390c77c07a0620fc3b40370db78f110 HEAD
+          git diff --exit-code HEAD "$(git -C "$other" rev-parse HEAD)"
+          echo "Both orders produce $(git rev-parse HEAD^{tree})"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install --no-cache-dir -e . pytest pytest-xdist
+      - name: Validate embedded pages, prompt docs and workflow docs
+        run: |
+          for page in docs/run-overview-demo.html docs/run-page-cases.html docs/run-page-demo.html; do
+            python scripts/run_page_demo.py refresh --check "$page"
+          done
+          python scripts/trajectory_demo.py refresh --check docs/trajectory-demo.html
+          python scripts/sync_prompt_docs.py --check
+          python scripts/sync_workflow_docs.py --check
+      - name: All JavaScript tests
+        if: success() || failure()
+        run: node --test tests/*.test.cjs tests/*.test.mjs
+      - name: Dashboard, trajectory and product results
+        if: success() || failure()
+        run: python -m unittest -q test_run_page_demo test_run_page_cases test_trajectory test_product_page test_product_entry.ProductSkillTests test_product_entry.ProductGuideTests test_product_entry.ProductDocumentsTests test_product_entry.ProductJobDocumentTests test_product_acceptance
+      - name: Verify capability baselines and reuse
+        if: success() || failure()
+        run: python -m unittest -q test_capability_verification.CapabilityVerificationTests test_rebind_baseline
+      - name: Verify copies, dependencies and record size handling
+        if: success() || failure()
+        run: python -m unittest -q test_dependencies test_trial_copies test_verification
