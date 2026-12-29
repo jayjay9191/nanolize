@@ -1,0 +1,42 @@
+name: Product summary checks
+on:
+  push:
+    branches: [verify-product-summary-104]
+permissions:
+  contents: read
+jobs:
+  report:
+    if: github.repository == 'jayjay9191/nanolize'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 30ce8d006e9a905b9459cd1864b5df288fab59c5
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install --no-cache-dir -e . pytest pytest-xdist
+      - name: Compare old reporting rules with an identical visual delivery
+        run: |
+          git diff --check HEAD^ HEAD
+          git restore --source HEAD^ nanolize/skills/nanolize-product/SKILL.md docs/product-mode.md
+          PYTHONPATH=tests python -m unittest test_product_acceptance.ProductResultTests
+          if PYTHONPATH=tests python -m unittest test_product_entry.ProductSkillTests.test_the_phases_and_the_summary_are_those_of_a_product_job test_product_entry.ProductGuideTests.test_the_guide_says_what_changed_and_what_each_mode_holds >"$RUNNER_TEMP/control" 2>&1; then
+            exit 1
+          fi
+          grep -E '^FAIL:|FAILED \(failures=2\)' "$RUNNER_TEMP/control"
+          grep -q 'FAILED (failures=2)' "$RUNNER_TEMP/control"
+      - name: Verify entry, guide, evidence and acceptance
+        if: success() || failure()
+        run: |
+          git restore --source HEAD nanolize/skills/nanolize-product/SKILL.md docs/product-mode.md
+          wc -c nanolize/skills/nanolize-product/SKILL.md
+          PYTHONPATH=tests python -m unittest -v test_product_entry.ProductSkillTests test_product_entry.ProductGuideTests test_product_entry.ProductDocumentsTests test_product_entry.ProductJobDocumentTests test_product_acceptance
+      - name: Check generated docs
+        if: success() || failure()
+        run: |
+          python scripts/sync_prompt_docs.py --check
+          python scripts/sync_workflow_docs.py --check
