@@ -1,0 +1,86 @@
+name: Native copy checks
+on:
+  push:
+    branches: [verify-copy-platforms-117]
+permissions:
+  contents: read
+jobs:
+  copy:
+    if: github.repository == 'jayjay9191/nanolize'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 2af17f32cb4f774120868907a65c2f9cf30ea712
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install --no-cache-dir -e . pytest pytest-xdist
+      - name: Exercise both native commands before and after
+        env:
+          PYTHONPATH: tests
+        run: |
+          git diff --check HEAD^ HEAD
+          for revision in HEAD^ HEAD; do
+            git restore --source "$revision" nanolize/verification.py nanolize/dependencies.py
+            REV="$revision" python - <<'PY'
+          import os, sys, subprocess
+          from unittest.mock import patch
+          from test_dependencies import Fixture, dependencies, legacy
+          run = subprocess.run
+          results = []
+          def record(argv, *args, **kwargs):
+              result = run(argv, *args, **kwargs)
+              if argv[0] in ("cp", "/bin/cp"):
+                  results.append(result.returncode)
+                  print(os.environ['REV'], argv[:3], "exit", result.returncode, result.stderr[:90])
+              return result
+          f = Fixture()
+          f.setUp()
+          try:
+              src = f.root / "odd file"
+              src.write_text("original")
+              src.chmod(0o755)
+              (f.root / "link").symlink_to(src.name)
+              with patch.object(subprocess, "run", record):
+                  for i in range(2):
+                      if i: (f.root / legacy.COMPILED_RUNTIME).mkdir()
+                      tree = f.top / ("test tree " + str(i))
+                      legacy._copy_tree(f.root, tree)
+                      assert not (tree / legacy.COMPILED_RUNTIME).exists()
+                      assert (tree / "link").is_symlink()
+                      assert os.access(tree / "odd file", os.X_OK)
+                      (tree / "link").write_text("modified")
+                      assert src.read_text() == "original"
+                      release = dependencies.copied(tree, [("node_modules", str(f.install))])
+                      dest = tree / "node_modules"
+                      assert (dest / "core").is_symlink()
+                      assert not list((dest / ".cache").iterdir())
+                      (dest / "dep/index.js").write_text("modified")
+                      assert (f.install / "dep/index.js").read_text() == "// of the install\n"
+                      release()
+                      assert not dest.exists()
+              assert len(results)==4
+              if sys.platform=="darwin" and os.environ["REV"]=="HEAD^":
+                  assert all(results)
+              else:
+                  assert not any(results)
+          finally:
+              f.doCleanups()
+          PY
+          done
+      - name: Test fallback and actual copy behavior
+        if: success() || failure()
+        run: |
+          git restore --source HEAD nanolize/verification.py nanolize/dependencies.py
+          PYTHONPATH=tests python -m unittest -v test_dependencies.WithoutASandboxProgramTests.test_tree_and_install_request_native_clones_and_fall_back_to_private_copies test_dependencies.WithoutASandboxProgramTests.test_a_copy_that_fails_leaves_nothing_in_the_tree test_trial_copies.CopyComparisonTests.test_a_copy_is_read_as_the_seal_reads_a_tree
+      - name: Linux dependency and trial coverage
+        if: runner.os == 'Linux' && (success() || failure())
+        run: PYTHONPATH=tests python -m unittest -q test_dependencies test_trial_copies test_verification
