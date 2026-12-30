@@ -1,0 +1,61 @@
+name: Verify the capability baseline writer and preflight
+on:
+  push:
+    branches: [check-baseline-write-36]
+permissions:
+  contents: read
+jobs:
+  test:
+    if: github.repository == 'jayjay9191/nanolize'
+    runs-on: ubuntu-latest
+    timeout-minutes: 26
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.13']
+    env:
+      PYTHONPATH: tests
+      LEAF: test_leaf_test_validity.LeafKnockoutTests.test_a_baseline_too_large_to_be_read_again_is_refused_when_it_is_written
+      FILM: test_product_compare.BoundTests.test_a_kept_film_that_is_not_the_recorded_bytes_is_not_measured_against
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3bad06a3f150db001dcc20517356bfe1157b9231
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install the dependencies used in CI
+        run: |
+          python -m pip install --no-cache-dir -e . pytest pytest-xdist
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg strace
+          python -c 'import product_sample; from nanolize import product_trace; assert not product_sample.missing() and product_trace.usable()[0]'
+      - name: Run both previously failing tests on main
+        run: |
+          git checkout --detach 8e7d3a89d32c5876847bc0dd93efb474f0e287f9
+          python -m unittest -v "$LEAF" "$FILM"
+      - name: Reproduce the early refusal with the original limit
+        if: success() || failure()
+        run: |
+          git checkout --detach 6fd2aece4b3ba9aeeaeaf9237a497ef6a551f8fb
+          if python -m unittest -v "$LEAF" >"$RUNNER_TEMP/before" 2>&1; then exit 1; fi
+          grep -E 'Baseline record needs at least [0-9]+ bytes.*4000 bytes' "$RUNNER_TEMP/before"
+          grep 'FAILED (failures=1)' "$RUNNER_TEMP/before"
+      - name: Check both stages and the film on the exact revision
+        if: success() || failure()
+        run: |
+          git checkout --detach 3bad06a3f150db001dcc20517356bfe1157b9231
+          git diff --check 6fd2aece4b3ba9aeeaeaf9237a497ef6a551f8fb HEAD
+          python -m unittest -v "$LEAF" "$FILM" test_capability_verification.CapabilityVerificationTests.test_an_oversized_snapshot_and_scope_stop_capture_before_checks test_capability_verification.CapabilityVerificationTests.test_the_baseline_floor_matches_the_writer_at_the_byte_boundary
+      - name: Test the integrated change against the current upstream
+        if: success() || failure()
+        run: |
+          git checkout --detach 8e7d3a89d32c5876847bc0dd93efb474f0e287f9
+          git -c user.name=Integration -c user.email=integration@example.invalid merge --no-edit --no-ff 3bad06a3f150db001dcc20517356bfe1157b9231
+          git diff --check 8e7d3a89d32c5876847bc0dd93efb474f0e287f9 HEAD
+          git diff --stat 8e7d3a89d32c5876847bc0dd93efb474f0e287f9 HEAD
+          test "$(git diff --name-only 8e7d3a89d32c5876847bc0dd93efb474f0e287f9 HEAD | wc -l)" -eq 3
+          python -m unittest -v "$LEAF" "$FILM" test_leaf_test_validity.LeafKnockoutTests.test_a_check_whose_cases_the_baseline_cannot_hold_is_judged_by_its_run_on_both_sides
+          python -m unittest -q test_capability_verification.CapabilityVerificationTests test_rebind_baseline test_verification.VerificationTests.test_a_baseline_too_large_to_be_read_again_is_not_written
